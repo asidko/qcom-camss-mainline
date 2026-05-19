@@ -2,6 +2,12 @@
 
 **Fixes the camera on Xiaomi Redmi Note 9 Pro (`joyeuse`) and other SM7125 (Atoll) phones running postmarketOS / mainline Linux.** Upstream `qcom-camss` ships a malformed CSIPHY v1.2.2 lane register table — sensors stream, but no frames reach `/dev/video0`. This swaps the table and adds the two missing PHY-enable writes.
 
+<p align="center">
+  <img src="screenshots/snapshot-preview.png" width="320" alt="GNOME Snapshot showing live camera preview on Redmi Note 9 Pro"/>
+  <br/>
+  <em>After install: GNOME Snapshot opens the front camera, shows live preview, captures photos and records video.</em>
+</p>
+
 ## Quick install
 
 Boot into your phone, then:
