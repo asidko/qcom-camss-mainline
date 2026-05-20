@@ -8,7 +8,7 @@ die(){ echo "ERROR: $*" >&2; exit 1; }
 
 # --- Configuration ---
 # The release tag this installer targets. Pinned, not "latest", so re-runs are reproducible.
-RELEASE_TAG="v0.1.0"
+RELEASE_TAG="v0.2.0"
 # Kernel release this binary was built against. vermagic must match exactly.
 EXPECTED_KREL="6.14.7-sm7125"
 # Module install path on the running kernel.

@@ -37,6 +37,7 @@ docker run --rm -it \
     zcat /work/running-config.gz > .config
     patch -p1 < /work/patches/0001-media-qcom-camss-Fix-lane_regs_sc7180-for-CSIPHY-v1.patch
     patch -p1 < /work/patches/0002-media-qcom-camss-Add-v1.2.2-common-reg-0x0884-write.patch
+    patch -p1 < /work/patches/0003-media-qcom-camss-vfe-clear-output-buf-in-flush_buffers.patch
     make ARCH=arm64 KBUILD_BUILD_VERSION="1-postmarketos-qcom-sm7125" olddefconfig
     # default target = vmlinux + modules; make modules alone fails modpost for =y exports
     time make ARCH=arm64 KBUILD_BUILD_VERSION="1-postmarketos-qcom-sm7125" -j8

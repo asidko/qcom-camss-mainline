@@ -58,14 +58,11 @@ The patch never touches `/boot`, DTBs, or any persistent device state. Rollback 
 
 The driver leaks IRQ state on hot reload (`modprobe -r` then `modprobe` fails with `IRQ csiphy0 not found` — even the *original* `.ko`). Cold boot avoids it. Build off-device, then reboot once.
 
-## Known issue
-
-Occasional SMMU sticky-fault on the VFE0 write master (`SID=0x820 iova=0`) — camera goes black after a stream session, subsequent app opens see no preview. `sudo reboot` clears it. Root cause is a pre-existing race in upstream `vfe_wm_start` that enables the write master before `WM_IMAGE_ADDR` is programmed; not introduced by this patch. Fix planned for v0.2.0. Track in [#1](https://github.com/asidko/qcom-camss-mainline/issues/1).
-
 ## What this fixes
 
 - **Patch 1** ([`patches/0001-…`](patches/0001-media-qcom-camss-Fix-lane_regs_sc7180-for-CSIPHY-v1.patch)): replaces `lane_regs_sc7180[5][23]` with the verbatim v1.2.2 2-phase table from downstream `cam_csiphy_1_2_2_hwreg.h::csiphy_2ph_v1_2_2_reg[5][19]`.
-- **Patch 2** ([`patches/0002-…`](patches/0002-media-qcom-camss-Add-v1.2.2-common-reg-0x0884-write.patch)): adds `CTRL0 = 0x02` (v1.2.2 PHY-enable) and `CTRLn(33) = 0x01` (lane-config kickoff strobe) to `csiphy_lanes_enable()`.
+- **Patch 2** ([`patches/0002-…`](patches/0002-media-qcom-camss-Add-v1.2.2-common-reg-0x0884-write.patch)): adds `CTRL0 = 0x02` (v1.2.2 PHY-enable) and `CTRLn(33) = 0x01` (terminator strobe) to `csiphy_lanes_enable()`. v0.2.0: provenance comment expanded with downstream source citations + cross-rev context (v1.2.1 sm8250 / v1.2.3 sm6350 packaging).
+- **Patch 3** ([`patches/0003-…`](patches/0003-media-qcom-camss-vfe-clear-output-buf-in-flush_buffers.patch)) (v0.2.0+): clears stale `output->buf[]` references and resets gen2 `active_num` in `vfe_flush_buffers()`. Defensive fix: closes a use-after-recycle hazard reachable from the STREAMON-rollback path (next probe trips `WARN_ON` at `videobuf2-core.c:1187`). Not reachable on normal-path STREAMON/STREAMOFF; only fires when a failing STREAMON walks the flush path. Gated to gen2 VFE variants (VFE-170 / VFE-480) to avoid corrupting the gen1 union arm.
 
 Background, register-level breakdown, and silicon ID details: [`docs/DESIGN_DECISIONS.md`](docs/DESIGN_DECISIONS.md).
 

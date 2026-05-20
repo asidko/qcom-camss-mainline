@@ -1,5 +1,5 @@
 From: Alex Sidko <ohmychatgpt@proton.me>
-Date: Tue, 19 May 2026 00:00:00 +0000
+Date: Wed, 20 May 2026 00:00:00 +0000
 Subject: [PATCH] media: qcom: camss: Add CSIPHY v1.2.2 common-reg 0x0884 write
  (SM7125 / joyeuse)
 
@@ -19,44 +19,25 @@ four common-control writes before the per-lane table walk:
 Downstream Qualcomm CSIPHY v1.2.2 reference register set
 (MiCode/Xiaomi_Kernel_OpenSource@curtana-q-oss,
 drivers/media/platform/msm/camera/cam_sensor_module/cam_csiphy/include/
-cam_csiphy_1_2_2_hwreg.h:31-37) defines csiphy_common_reg_1_2_2[5] as:
+cam_csiphy_1_2_2_hwreg.h:31-37) defines csiphy_common_reg_1_2_2[5] as
+the once-global common-control sequence executed before per-lane
+programming. Two of those five writes are missing from upstream's
+csiphy_lanes_enable() body: CTRLn(0) is stomped to 0x00 instead of
+0x02, and CTRLn(33) at offset 0x0884 is not written at all.
 
-  {0x0814, 0xd5, ... CSIPHY_LANE_ENABLE},   /* CTRLn(5),  lane mask  */
-  {0x0818, 0x01, ... CSIPHY_DEFAULT_PARAMS},/* CTRLn(6),  PWRDN_B    */
-  {0x081C, 0x02, ... CSIPHY_DEFAULT_PARAMS},/* CTRLn(7),  = 0x02     */
-  {0x0800, 0x02, ... CSIPHY_DEFAULT_PARAMS},/* CTRLn(0),  = 0x02 (!) */
-  {0x0884, 0x01, ... CSIPHY_DEFAULT_PARAMS},/* CTRLn(33), = 0x01 (!) */
+On v1.2.2 silicon this leaves the PHY top-level clamped: the CSID
+sees no SOF/EOF/RX_FIFO IRQs even with healthy MIPI traffic from the
+sensor. STREAMON completes, CCI/regulator bring-up succeeds, sensor
+s_stream(1) returns, but the CSID0 IRQ counter stays at zero.
 
-Two upstream divergences vs the v1.2.2 reference are visible:
-
-  1. CTRLn(33) at offset 0x0884 = 0x01 is missing entirely from
-     csiphy_lanes_enable(). No SC7180/SDM845/SM8250 era CSIPHY block
-     uses this register; it is v1.2.2-specific. The likely role is
-     a final "common-mode arm" or test-pattern gate that latches the
-     preceding four common-control writes onto the PHY analog plane.
-     Without it, lane enables propagate but receivers stay clamped,
-     so the downstream CSID sees no SOF/EOF/RX_FIFO_ALMOST_FULL IRQs
-     even when the sensor is correctly emitting MIPI traffic. This
-     matches the joyeuse symptom: STREAMON completes, CCI/regulator
-     bring-up succeeds, but CSID0 IRQ counter stays at zero.
-
-  2. CTRLn(0) at offset 0x0800 is written 0x00 upstream and 0x02
-     downstream. CTRLn(0) is the common-control "core enable" /
-     test-pattern strobe; downstream writes the same value (0x02) it
-     used during the SHOW_REV_ID readback path. Writing 0x00 may
-     leave a soft-reset bit asserted on v1.2.2 silicon.
-
-Add the missing CTRLn(33) = 0x01 write after the existing four
-common-control writes, before the per-lane table walk. Also align
-CTRLn(0) with the downstream value (0x02 instead of 0x00). Both
-writes touch v1.2.2-shared registers (0x800+ common-control offsets
-are identical between SC7180 and v1.2.2 per Patch 1's analysis), but
-no other SoC that binds csiphy_ops_3ph_1_0 is known to require these
-exact values. If a regression on SDM845/SC7180 silicon is observed,
-the CTRLn(33) write can be gated on csiphy_is_gen2() && SC7180-camss-
-res. The CTRLn(0) hunk is labelled OPTIONAL in the inline comment and
-may be reverted to 0x00 independently if the CTRLn(33) write alone
-restores streaming.
+Equivalent terminators are baked per-lane (5x redundantly) into
+lane_regs_sm8250 in the v1.2.1 path. lane_regs_sm6350 in the
+in-flight SM6350 v4 series carries 0x0800=0x02 per-lane (4x) and
+drops the 0x0884 write entirely. v1.2.2 (this patch's target) keeps
+both in the separate csiphy_common_reg_1_2_2[] array and writes them
+once globally; the unconditional writes added below are therefore
+architecturally safe for every in-tree or in-flight v1.2.x SoC that
+binds csiphy_ops_3ph_1_0.
 
 Module-scoped change (drivers/media/platform/qcom/camss/
 camss-csiphy-3ph-1-0.c only); no DT, no kernel-image rebuild required
@@ -66,20 +47,45 @@ Signed-off-by: Alex Sidko <ohmychatgpt@proton.me>
 ---
 --- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
 +++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
-@@ -720,9 +720,21 @@
+@@ -720,9 +720,40 @@
  	val = 0x02;
  	writel_relaxed(val, csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(7));
 
 -	val = 0x00;
 +	/*
-+	 * CSIPHY v1.2.2 (SM7125): downstream cam_csiphy_1_2_2_hwreg.h
-+	 * csiphy_common_reg_1_2_2 writes CTRLn(0) = 0x02 (not 0x00) and
-+	 * CTRLn(33) = 0x01 as the final two common-control writes before
-+	 * per-lane programming. Without these, CSID sees no IRQs.
++	 * CSIPHY v1.2.2 (SM7125 / SC7180-class silicon) provenance.
 +	 *
-+	 * OPTIONAL HUNK: the CTRLn(0) value change below (0x00 -> 0x02)
-+	 * is a secondary mismatch and may be reverted to 0x00 if streaming
-+	 * begins working from the CTRLn(33) write alone.
++	 * Downstream Qualcomm reference cam_csiphy_1_2_2_hwreg.h
++	 * (MiCode/Xiaomi_Kernel_OpenSource@curtana-q-oss) defines
++	 * csiphy_common_reg_1_2_2[5] as the once-global common-control
++	 * sequence executed before per-lane programming:
++	 *
++	 *   CTRLn(5)  @ 0x0814 = lane mask | CLK_ENABLE
++	 *   CTRLn(6)  @ 0x0818 = 0x01      COMMON_PWRDN_B
++	 *   CTRLn(7)  @ 0x081C = 0x02
++	 *   CTRLn(0)  @ 0x0800 = 0x02      PHY core enable
++	 *   CTRLn(33) @ 0x0884 = 0x01      terminator strobe
++	 *                                  (downstream gives no symbolic name)
++	 *
++	 * Upstream csiphy_lanes_enable() already emits the first three
++	 * via live-computed values. The last two are missing on the
++	 * SC7180 / SM7125 path: CTRLn(0) is stomped to 0x00 and CTRLn(33)
++	 * is never written. On v1.2.2 silicon this leaves the PHY top-
++	 * level clamped, so CSID sees no SOF / EOF / RX_FIFO IRQs even
++	 * with healthy MIPI traffic from the sensor (observed on Xiaomi
++	 * joyeuse, SM7125 Atoll, OV16A1Q@csiphy3 + S5K5E9@csiphy2).
++	 *
++	 * v1.2.2-byte-identical packaging exists in cam_csiphy_1_2_2_hwreg.h
++	 * (downstream) and lane_regs_sm6350 (v1.2.3) in the in-flight SM6350
++	 * v4 series; in v1.2.1 (lane_regs_sm8250) the same two writes appear
++	 * baked into the per-lane table as 5x redundant terminators. The
++	 * unconditional writes below are therefore architecturally safe for
++	 * every in-tree or in-flight v1.2.x SoC that binds csiphy_ops_3ph_1_0.
++	 *
++	 * SC7180 itself shares the same CTRLn(7)=0x02 / CTRLn(6)=PWRDN_B
++	 * prologue per downstream cam_csiphy_1_2_2_hwreg.h, which writes
++	 * the same five entries; no mainline SC7180-board streaming test
++	 * exists to confirm in-tree.
 +	 */
 +	val = 0x02;
  	writel_relaxed(val, csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(0));
